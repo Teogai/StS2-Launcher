@@ -148,6 +148,40 @@ public static class ModelDbInitPatch
             }
         }
 
+        // Retry failed types — some constructors depend on other types that
+        // may not have been constructed yet during the first pass.
+        if (failed.Count > 0)
+        {
+            PatchHelper.Log($"Phase 2 retry: re-attempting {failed.Count} failed types");
+            var stillFailed = new List<Type>();
+            foreach (var type in failed)
+            {
+                try
+                {
+                    var ctor = type.GetConstructor(
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+                        null,
+                        Type.EmptyTypes,
+                        null
+                    );
+                    if (ctor != null)
+                        ctor.Invoke(typeObjects[type], null);
+                    successCount++;
+                }
+                catch (Exception ex)
+                {
+                    stillFailed.Add(type);
+                    var inner = ex;
+                    while (inner.InnerException != null)
+                        inner = inner.InnerException;
+                    PatchHelper.Log(
+                        $"Phase 2 retry - Failed {type.Name}: {inner.GetType().Name}: {inner.Message}"
+                    );
+                }
+            }
+            failed = stillFailed;
+        }
+
         _suppressContains = false;
         harmony.Unpatch(containsMethod, containsPrefix);
 

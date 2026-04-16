@@ -1,3 +1,7 @@
+using System;
+using System.Globalization;
+using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Debug;
@@ -50,6 +54,26 @@ public static class PlatformPatches
             "Initialize",
             prefix: PatchHelper.Method(typeof(PlatformPatches), nameof(SkipPrefix))
         );
+
+        // Sanitize locale string for devices (e.g. Pixel 7 Pro) that return
+        // BCP 47 Unicode extensions like "en-US-#u-fw-mon-mu-celsius" which
+        // .NET CultureInfo cannot parse.
+        var nullStrategyType = typeof(NGame).Assembly.GetType(
+            "MegaCrit.Sts2.Core.Platform.Null.NullPlatformUtilStrategy"
+        );
+        if (nullStrategyType != null)
+        {
+            PatchHelper.Patch(
+                harmony,
+                nullStrategyType,
+                "GetThreeLetterLanguageCode",
+                prefix: PatchHelper.Method(typeof(PlatformPatches), nameof(GetThreeLetterLanguageCodePrefix))
+            );
+        }
+        else
+        {
+            PatchHelper.Log("WARNING: NullPlatformUtilStrategy not found, locale patch skipped");
+        }
     }
 
     public static bool InitializePlatformPrefix(ref Task<bool> __result)
@@ -64,6 +88,29 @@ public static class PlatformPatches
     public static bool ReturnFalsePrefix(ref bool __result)
     {
         __result = false;
+        return false;
+    }
+
+    public static bool GetThreeLetterLanguageCodePrefix(ref string __result)
+    {
+        try
+        {
+            var localeName = CultureInfo.CurrentCulture.Name;
+            // Strip BCP 47 Unicode extensions (-u-... or -#u-...) that some
+            // Android devices append (e.g. Pixel 7 Pro: "en-US-#u-fw-mon-mu-celsius").
+            var sanitized = Regex.Replace(localeName, @"[-#]u-.*$", "");
+
+            if (string.IsNullOrEmpty(sanitized))
+                sanitized = "en-US";
+
+            var culture = new CultureInfo(sanitized);
+            __result = culture.ThreeLetterISOLanguageName;
+        }
+        catch (Exception ex)
+        {
+            PatchHelper.Log($"GetThreeLetterLanguageCode fallback to 'eng': {ex.Message}");
+            __result = "eng";
+        }
         return false;
     }
 
